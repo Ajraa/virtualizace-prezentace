@@ -59,5 +59,5 @@ pause
 
 echo
 good "Obrana (AC16): LimitRange dá default strop + ResourceQuota omezí celý namespace"
-good "(viz k8s/manifests/secure/05-limits.yaml a 12-golden-standard.sh)."
+good "(viz k8s/manifests/secure/05-limits.yaml)."
 good "Stejný busy-loop pak CPU nodu nesebere — narazí na strop (throttling)."

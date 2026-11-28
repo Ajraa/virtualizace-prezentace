@@ -38,5 +38,5 @@ echo
 good "Demo kroky 01–09 dokončeny."
 # Kroky mimo tento automatický běh (jiný stroj / jiný účel):
 [[ -f 10-host-hardening.sh ]] && warn "10-host-hardening.sh spusť zvlášť NA VM2 (hardening Docker API hostitele)."
-[[ -f 12-golden-standard.sh ]] && warn "12-golden-standard.sh je souhrnné přehrání zabezpečené varianty — spusť zvlášť."
+[[ -f 12-trivy-scan.sh ]] && warn "12-trivy-scan.sh (statická analýza Trivy) spusť zvlášť — nepotřebuje cluster."
 say "Úklid provedeš přes ./teardown.sh"
