@@ -387,24 +387,64 @@ spec:
     <div class="cols">
       <div class="card bad">
         <h3>NEBEZPEČNÉ — namespace bez PSA</h3>
-        <p>Namespace bez labelu povolí <b>privileged</b> pod, <code class="inline">runAsUser: 0</code>, <code class="inline">hostPath: /</code>.</p>
-        <pre>securityContext:
-  <span class="o">privileged: true</span>
-  <span class="o">runAsUser: 0</span>
-volumes: [{hostPath: {path: <span class="o">/</span>}}]
-<span class="o"># pod naběhne — FS hostitele v podu</span></pre>
+        <pre><span class="c"># insecure/01-workload.yaml</span>
+<span class="c"># Namespace BEZ labelu pod-security.* → PSA nic nevynucuje:</span>
+kind: <span class="k">Namespace</span>
+metadata: {name: insecure-demo}      <span class="c"># žádný enforce profil</span>
+<span class="c"># STEJNÝ Deployment jako v secure, jen nebezpečný pod — nic ho nezastaví:</span>
+kind: <span class="k">Deployment</span>
+metadata: {name: <span class="o">vulnapp</span>, namespace: insecure-demo}
+spec:
+  template:
+    spec:                          <span class="c"># ← tohle je pod</span>
+      containers:
+        - securityContext:         <span class="c"># container-level</span>
+            <span class="o">privileged: true</span>           <span class="c"># přístup k zařízením hostitele</span>
+            <span class="o">runAsUser: 0</span>               <span class="c"># root</span>
+            <span class="o">allowPrivilegeEscalation: true</span>
+      volumes:
+        - name: host-root
+          hostPath: {path: <span class="o">/</span>, type: Directory}   <span class="c"># CELÝ FS nodu → /host</span></pre>
       </div>
       <div class="card good">
         <h3>HARDENED — <code class="inline">enforce: restricted</code></h3>
-        <pre><span class="c"># label na namespace</span>
-pod-security.kubernetes.io/enforce: <span class="g">restricted</span></pre>
-        <p style="margin-top:8px">Admission controller privileged pod <b>odmítne už při vytvoření</b>:</p>
-        <pre>kubectl apply -f privileged-pod.yaml
-<span class="g"># Error: violates PodSecurity "restricted"
-# → BLOKOVÁNO</span></pre>
+        <pre><span class="c"># secure/01-workload.yaml</span>
+<span class="c"># label na NAMESPACE → admission vynutí profil restricted:</span>
+kind: <span class="k">Namespace</span>
+metadata:
+  name: secure-demo
+  labels:
+    pod-security.kubernetes.io/enforce: <span class="g">restricted</span>   <span class="c"># reakce: ODMÍTNI pod</span>
+    pod-security.kubernetes.io/warn: <span class="g">restricted</span>      <span class="c"># reakce: VARUJ klienta</span>
+    pod-security.kubernetes.io/audit: <span class="g">restricted</span>     <span class="c"># reakce: ZAPIŠ do audit logu</span>
+<span class="c"># securityContext je nastavení PODU (jiný objekt), ne rozšíření labelů:</span>
+kind: <span class="k">Deployment</span>
+metadata: {name: <span class="g">safeapp</span>, namespace: secure-demo}
+spec:
+  template:
+    spec:                          <span class="c"># ← tohle je pod</span>
+      securityContext:             <span class="c"># pod-level</span>
+        runAsNonRoot: <span class="g">true</span>
+        runAsUser: <span class="g">10001</span>
+        seccompProfile: {type: <span class="g">RuntimeDefault</span>}
+      containers:
+        - securityContext:         <span class="c"># container-level</span>
+            allowPrivilegeEscalation: <span class="g">false</span>
+            readOnlyRootFilesystem: <span class="g">true</span>
+            capabilities: {drop: <span class="g">["ALL"]</span>}
+<span class="c"># žádný privileged / root / hostPath</span></pre>
       </div>
     </div>
-    <div class="warnbox"><code class="inline">restricted</code> <b>není</b> default — zapíná se labelem na namespace. <code class="inline">safeapp</code> má <code class="inline">runAsNonRoot</code>, <code class="inline">drop ALL</code>, <code class="inline">readOnlyRootFilesystem</code>, <code class="inline">seccompProfile: RuntimeDefault</code> → projde.</div>
+    <p class="hint" style="margin-bottom:0">Profil = laťka přísnosti. <b>Stejné</b> nastavení podu, jiný profil → jiný výsledek (ověřeno dle kubernetes.io):</p>
+    <table>
+      <tr><th>Nastavení podu</th><th>privileged</th><th>baseline</th><th>restricted</th></tr>
+      <tr><td><code class="inline">privileged: true</code></td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--red)">✗ padne</span></td><td><span style="color:var(--red)">✗ padne</span></td></tr>
+      <tr><td><code class="inline">hostPath: /</code></td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--red)">✗ padne</span></td><td><span style="color:var(--red)">✗ padne</span></td></tr>
+      <tr><td><code class="inline">runAsUser: 0</code> (root), bez privileged</td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--red)">✗ padne</span></td></tr>
+      <tr><td>chybí <code class="inline">drop: ["ALL"]</code> / seccomp</td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--red)">✗ padne</span></td></tr>
+      <tr><td>zpevněný <code class="inline">safeapp</code> (náš secure workload)</td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--green)">✓ projde</span></td><td><span style="color:var(--green)">✓ projde</span></td></tr>
+    </table>
+    <p class="hint"><b>privileged</b> (výchozí u neoznačeného namespace) nekontroluje nic; <b>baseline</b> zakáže jen to nejhorší (privileged, hostPath); <b>restricted</b> navíc vyžaduje non-root, <code class="inline">drop ALL</code> a explicitní seccomp. Náš lab vynucuje <code class="inline">restricted</code>.</p>
   </section>
 
   <!-- 10 · Image security -->

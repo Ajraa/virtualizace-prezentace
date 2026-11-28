@@ -78,7 +78,7 @@ cleanup() {
 trap cleanup EXIT
 
 good "Obrana (AC13): NetworkPolicy default-deny + cílené povolení."
-say "Nejdřív ukážeme volný provoz, pak nasadíme policy a ověříme blokaci."
+say "Nasadíme policy a ověříme, že povolený tok projde a zakázané selžou."
 pause
 
 echo
@@ -99,18 +99,13 @@ wait_pod "$XNS" app=np-xns || true
 pause
 
 echo
-say "2) PŘED policy je provoz plochý — i cizí namespace oslovit backend (jako v 03):"
-run kubectl -n "$XNS" exec np-xns -- sh -c "wget -T 5 -q -O- http://$BACKEND_SVC >/dev/null && echo '   cross-ns PŘED policy: PROŠLO'"
-pause
-
-echo
-say "3) Nasadíme NetworkPolicy (default-deny + frontend→backend + DNS):"
+say "2) Nasadíme NetworkPolicy (default-deny + frontend→backend + DNS):"
 kube_apply "$MANIFESTS/secure/04-networkpolicy.yaml"
 sleep 3
 pause
 
 echo
-say "4) Ověření — povolený tok PROJDE, zakázané SELŽOU:"
+say "3) Ověření — povolený tok PROJDE, zakázané SELŽOU:"
 echo
 say "   (a) frontend → backend (povolený tok):"
 run kubectl -n "$NS_SECURE" exec np-frontend -- sh -c "wget -T 6 -q -O- http://$BACKEND_SVC >/dev/null && echo '   frontend→backend: PROŠLO (správně)'"
