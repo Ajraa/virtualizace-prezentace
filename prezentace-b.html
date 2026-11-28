@@ -464,10 +464,10 @@ spec:
       </div>
     </div>
     <div class="card" style="margin-top:16px;padding:16px 20px">
-      <h3 style="margin-top:0">Trivy — dva režimy (z projektu A)</h3>
-      <pre><span class="c"># 1) zranitelnosti v image</span>
+      <h3 style="margin-top:0">Trivy — dva režimy</h3>
+      <pre><span class="c"># 1) CVE v obsahu image — řešeno v projektu A</span>
 trivy image <span class="g">--severity HIGH,CRITICAL</span> myapp@sha256:...
-<span class="c"># 2) misconfig sken Kubernetes manifestů</span>
+<span class="c"># 2) misconfig sken manifestů — skript 12 v projektu B</span>
 trivy config <span class="g">k8s/manifests/insecure</span>   <span class="o"># privileged, runAsRoot, chybí limity</span>
 trivy config <span class="g">k8s/manifests/secure</span>     <span class="g"># čisté</span></pre>
       <p style="font-size:15px;margin-top:8px" class="muted"><code class="inline">trivy config</code> odhalí špatně nakonfigurované manifesty ještě před nasazením — insecure vs. secure jasně odliší.</p>
@@ -476,27 +476,41 @@ trivy config <span class="g">k8s/manifests/secure</span>     <span class="g"># �
 
   <!-- 11 · Resource limits -->
   <section class="slide">
-    <h2>Resource limits <span class="badge">skript 04</span></h2>
+    <h2>Resource limits</h2>
     <div class="scen">Scénář: <span class="pill r">NEBEZPEČNÉ</span> bez limitů → <span class="pill g">HARDENED</span> requests/limits + kvóty</div>
     <div class="cols">
       <div class="card bad">
         <h3>NEBEZPEČNÉ — bez limitů</h3>
-        <p>Neškodný <b>busy-loop</b> pod (žádná reálná těžba) zabere CPU celého nodu = DoS efekt.</p>
-        <pre><span class="c"># pod bez limits:</span>
-while true; do :; done
-kubectl top pod   <span class="o"># CPU na stropu nodu</span></pre>
+        <pre><span class="c"># insecure/01-workload.yaml (vulnapp)</span>
+containers:
+  - name: vulnapp
+    image: alpine:latest
+    <span class="o"># resources: ZÁMĚRNĚ vynecháno</span>   <span class="c"># žádný request ani limit</span>
+<span class="c"># namespace insecure-demo nemá LimitRange ani ResourceQuota</span>
+<span class="c"># → busy-loop si vezme <span class="o">tolik CPU/RAM, kolik je na nodu</span> (DoS efekt)</span></pre>
       </div>
       <div class="card good">
         <h3>HARDENED — limity + kvóty</h3>
-        <pre>resources:
-  requests: {cpu: 100m, memory: 64Mi}
-  <span class="g">limits:   {cpu: 500m, memory: 256Mi}</span></pre>
-        <p style="margin-top:8px">Navíc <b>LimitRange</b> (default limity) + <b>ResourceQuota</b> na namespace — strop platí i pro zapomenutý pod.</p>
-        <pre><span class="c"># busy-loop narazí na strop (throttling)</span>
-<span class="g"># node zůstane použitelný → BLOKOVÁNO</span></pre>
+        <pre><span class="c"># secure/01-workload.yaml — mantinely NA KONTEJNERU:</span>
+containers:
+  - name: safeapp
+    resources:                           <span class="c"># per-kontejner</span>
+      requests: {cpu: <span class="g">50m</span>, memory: <span class="g">32Mi</span>}    <span class="c"># zaručené minimum</span>
+      limits:   {cpu: <span class="g">200m</span>, memory: <span class="g">64Mi</span>}   <span class="c"># strop, přes který nejde</span>
+<span class="c"># secure/05-limits.yaml — pojistka na úrovni namespace:</span>
+kind: <span class="k">LimitRange</span>                 <span class="c"># default/strop pro pody BEZ limitů</span>
+spec:
+  limits:
+    - type: Container
+      default:        {cpu: <span class="g">200m</span>, memory: <span class="g">64Mi</span>}
+      defaultRequest: {cpu: 50m,  memory: 32Mi}
+      max:            {cpu: <span class="g">500m</span>, memory: <span class="g">128Mi</span>}   <span class="c"># víc si nikdo nevyžádá</span>
+kind: <span class="k">ResourceQuota</span>              <span class="c"># strop na SOUČET kontejnerů v namespace</span>
+spec:
+  hard: {limits.cpu: <span class="g">"2"</span>, limits.memory: <span class="g">1Gi</span>, pods: <span class="g">"10"</span>}</pre>
       </div>
     </div>
-    <p class="hint">LimitRange vynutí default limit u podů, které si ho samy nenastaví; ResourceQuota ohraničí celkovou spotřebu namespacu.</p>
+    <p class="hint"><b>requests</b> = kolik pod zaručeně dostane (plánování); <b>limits</b> = strop, kde ho runtime zaškrtí (CPU) nebo zabije (OOM, paměť). <b>LimitRange</b> dá default/strop podům, co si limit nenastaví; <b>ResourceQuota</b> ohraničí součet za celý namespace — strop tak platí i pro zapomenutý pod.</p>
   </section>
 
   <!-- 12 · Host / Docker runtime -->
