@@ -52,5 +52,31 @@ echo
 say "3) Token se do podů safeapp vůbec neautomountuje (automountServiceAccountToken: false):"
 run kubectl -n "$NS_SECURE" get sa safeapp-sa -o jsonpath='{.automountServiceAccountToken}{"\n"}'
 echo "   → false znamená, že v kontejneru žádný token /var/run/secrets/.../token není."
+pause
+
 echo
-good "Výsledek: i kdyby se útočník dostal do podu, nemá token ani práva → postup z 01 selže."
+say "3b) Důkaz ZEVNITŘ podu: spustíme diagnostický pod jako safeapp-sa (automount: false)"
+say "    a zkusíme se z něj autentizovat vůči API serveru — bez tokenu to padne."
+# Idempotentně: případný starý pod smažeme, aby šel skript spustit opakovaně.
+kubectl -n "$NS_SECURE" delete pod rbac-notoken --ignore-not-found >/dev/null 2>&1 || true
+run kubectl -n "$NS_SECURE" run rbac-notoken --image=alpine:3.19 --restart=Never \
+  --overrides='{"spec":{"serviceAccountName":"safeapp-sa","automountServiceAccountToken":false}}' \
+  --command -- sleep 3600
+if wait_pod "$NS_SECURE" run=rbac-notoken 60; then
+  echo
+  say "   V podu NENÍ adresář s tokenem (SA volume se vůbec nenamountoval):"
+  run kubectl -n "$NS_SECURE" exec rbac-notoken -- sh -c 'ls -la /var/run/secrets/kubernetes.io/serviceaccount/ 2>&1 || true'
+  echo
+  say "   Volání API zevnitř podu bez tokenu → server tě bere jako system:anonymous a odmítne:"
+  expect_fail "autentizace z podu bez tokenu (system:anonymous)" -- \
+    kubectl -n "$NS_SECURE" exec rbac-notoken -- \
+    wget --no-check-certificate -T 5 -O- "https://kubernetes.default.svc/api/v1/namespaces/${NS_SECURE}/secrets"
+else
+  warn "Diagnostický pod rbac-notoken nenaběhl (image/pull?) → in-pod test přeskočen."
+fi
+# Úklid diagnostického podu.
+kubectl -n "$NS_SECURE" delete pod rbac-notoken --ignore-not-found >/dev/null 2>&1 || true
+pause
+
+echo
+good "Výsledek: i kdyby se útočník dostal do podu, nemá token (páka B) ani práva (páka A) → postup z 01 selže."
