@@ -31,8 +31,10 @@ bad "Heslo je v prostředí procesu → leak přes crash-dump, debug endpoint, l
 pause
 
 echo
-say "2) ÚNIK přes popis podu (kdokoli s právem 'get pod' vidí odkaz; envFrom zviditelní zdroj):"
-run kubectl -n "$NS_INSECURE" describe pod "$POD" | grep -A3 -i "Environment Variables from\|app-secrets" || true
+say "2) RECON přes popis podu (kdokoli s právem 'get pod' uvidí, KTERÝ Secret pod krmí):"
+run kubectl -n "$NS_INSECURE" describe pod "$POD" | grep -A1 -i "Environment Variables from" || true
+echo "   → describe NEvypíše hodnotu (inline 'Environment' je <none>), ale prozradí ZDROJ:"
+echo "     'app-secrets'. Útočník pak ví, který Secret číst (viz níže)."
 echo
 say "   A samotný Secret objekt je jen base64 (NE šifrování):"
 run kubectl -n "$NS_INSECURE" get secret app-secrets -o jsonpath='{.data.DB_PASSWORD}'

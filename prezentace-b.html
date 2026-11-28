@@ -331,24 +331,53 @@ volumes:
     <div class="scen">Scénář: <span class="pill r">NEBEZPEČNÉ</span> plochá síť → <span class="pill g">HARDENED</span> default-deny</div>
     <div class="cols">
       <div class="card bad">
-        <h3>NEBEZPEČNÉ — bez policy</h3>
-        <p>Bez NetworkPolicy je provoz <b>plochý</b>: pod↔pod napříč namespaces, volný egress ven.</p>
-        <pre><span class="c"># z podu v insecure-demo:</span>
-curl http://victim.secure-demo <span class="o"># PROJDE</span>
-curl http://evil-c2.example      <span class="o"># egress volný</span>
-<span class="o"># → prostor pro laterální pohyb a C2</span></pre>
+        <h3>NEBEZPEČNÉ — žádná policy</h3>
+        <pre><span class="c"># insecure-demo NEMÁ žádnou NetworkPolicy →</span>
+<span class="c"># k3s CNI (flannel) je v režimu default-<span class="o">ALLOW</span>:</span>
+policyTypes:   <span class="c"># (žádné — nic nefiltruje)</span>
+<span class="c">#  • pod ↔ pod přes VŠECHNY namespaces → <span class="o">laterální pohyb</span></span>
+<span class="c">#  • egress kamkoli ven (internet)     → <span class="o">C2 / exfiltrace</span></span>
+<span class="c"># pody navíc bez segmentačních labelů role: frontend/backend</span></pre>
       </div>
       <div class="card good">
         <h3>HARDENED — default-deny + cílené</h3>
-        <pre><span class="c"># deny vše, pak povolit jen nutné</span>
-policyTypes: [<span class="g">Ingress, Egress</span>]
-<span class="g"># povoleno: frontend→backend, DNS</span></pre>
-        <p style="margin-top:8px">Vynucuje kube-router. Ostatní toky selžou:</p>
-        <pre>curl http://victim.secure-demo
-<span class="g"># timeout → BLOKOVÁNO</span></pre>
+        <pre><span class="c"># secure/04-networkpolicy.yaml — 4 objekty,</span>
+<span class="c"># apiVersion: networking.k8s.io/v1, vynucuje kube-router</span>
+<span class="c"># 1) DEFAULT-DENY vše (ingress i egress) pro každý pod:</span>
+kind: <span class="k">NetworkPolicy</span>
+metadata: {name: <span class="g">default-deny-all</span>, namespace: secure-demo}
+spec:
+  podSelector: {}                 <span class="c"># = všechny pody v ns</span>
+  policyTypes: [<span class="g">Ingress, Egress</span>]  <span class="c"># nic bez explicit. allow</span>
+---
+<span class="c"># 2) Povolit DNS (jinak default-deny rozbije překlad jmen):</span>
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {<span class="g">k8s-app: kube-dns</span>}}
+      ports: [{protocol: UDP, port: <span class="g">53</span>}, {protocol: TCP, port: <span class="g">53</span>}]
+---
+<span class="c"># 3) Jediný app tok — INGRESS backendu jen od frontendu:</span>
+spec:
+  podSelector: {matchLabels: {<span class="g">role: backend</span>}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {<span class="g">role: frontend</span>}}}]
+      ports: [{protocol: TCP, port: <span class="g">8080</span>}]
+---
+<span class="c"># 4) EGRESS frontendu jen na backend:8080 (+ DNS z bodu 2):</span>
+spec:
+  podSelector: {matchLabels: {<span class="g">role: frontend</span>}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {<span class="g">role: backend</span>}}}]
+      ports: [{protocol: TCP, port: <span class="g">8080</span>}]</pre>
       </div>
     </div>
-    <p class="hint">Segmentace (frontend / backend / db) brání laterálnímu pohybu i exfiltraci — povolen jen tok, který appka reálně potřebuje, plus DNS na kube-dns.</p>
+    <p class="hint">Policy cílí na pody podle <b>labelů</b> (<code class="inline">role: frontend/backend</code>) — workloady je proto musí nést. Povolen je jen tok, který appka reálně potřebuje, plus DNS na kube-dns; <code class="inline">podSelector: {}</code> v default-deny zabírá všechny pody v namespace. Tím se odřízne laterální pohyb i exfiltrace.</p>
   </section>
 
   <!-- 9 · Pod Security -->
