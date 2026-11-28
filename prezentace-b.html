@@ -515,29 +515,33 @@ spec:
 
   <!-- 12 · Host / Docker runtime -->
   <section class="slide">
-    <h2>Host / Docker runtime <span class="badge">skript 09/10</span> <span class="tag">pointa návaznosti na A</span></h2>
+    <h2>Host / Docker runtime <span class="badge">skript 09</span> <span class="tag">pointa návaznosti na A</span></h2>
     <div class="scen">Scénář: <span class="pill r">NEBEZPEČNÉ</span> Docker API 2375 → <span class="pill g">HARDENED</span> zavřené API + userns-remap</div>
     <div class="cols">
       <div class="card bad">
         <h3>NEBEZPEČNÉ — vystavené API 2375</h3>
-        <pre><span class="c"># útočník přímo na Docker na VM2:</span>
-docker -H <span class="o">tcp://docker-node:2375</span> run \
-  -v /:/host alpine \
-  head /host/etc/shadow
-<span class="o"># root na nodu — mimo Kubernetes</span>
-kubectl get pods -A <span class="o"># tento kontejner NEVIDÍ</span></pre>
-        <p style="margin-top:8px;font-size:16px">Přesně vektor <b>TeamTNT z části A</b>. RBAC, PSA, NetworkPolicy sem <b>nedosáhnou</b> — K8s o kontejneru neví.</p>
+        <pre><span class="c"># VM2: Docker daemon poslouchá na TCP (daemon.json / systemd):</span>
+{
+  "hosts": ["unix:///var/run/docker.sock",
+            <span class="o">"tcp://0.0.0.0:2375"</span>]   <span class="c"># API bez TLS, bez autentizace</span>
+}
+<span class="c"># → kdokoli na síti:</span>
+docker -H <span class="o">tcp://docker-node:2375</span> run -v /:/host alpine \
+  head /host/etc/shadow         <span class="o"># root na FS nodu, MIMO k8s</span></pre>
+        <p style="margin-top:8px;font-size:16px">Přesně vektor <b>TeamTNT z části A</b>. RBAC, PSA, NetworkPolicy sem <b>nedosáhnou</b> — Kubernetes o kontejneru neví (<code class="inline">kubectl get pods</code> ho nevidí).</p>
       </div>
       <div class="card good">
-        <h3>HARDENED — zavřít control-plane hostitele</h3>
-        <ul style="margin-top:0">
-          <li>Docker API <b>nevystavovat</b> — jen unix socket, příp. <b>mTLS</b> na 2376</li>
-          <li><b>Firewall</b> blokuje 2375 na izolované síti</li>
-          <li><code class="inline">userns-remap</code> — container root ≠ host root</li>
-          <li><code class="inline">no-new-privileges</code> v <code class="inline">daemon.json</code></li>
-        </ul>
-        <pre>docker -H tcp://docker-node:2375 ...
-<span class="g"># connection refused → BLOKOVÁNO</span></pre>
+        <h3>HARDENED — zavřít runtime hostitele</h3>
+        <pre><span class="c"># VM2: /etc/docker/daemon.json — NEexponovat TCP:</span>
+{
+  "hosts": [<span class="g">"unix:///var/run/docker.sock"</span>],  <span class="c"># jen unix socket</span>
+  "userns-remap": <span class="g">"default"</span>,                 <span class="c"># root v kontejneru ≠ root hosta</span>
+  "no-new-privileges": <span class="g">true</span>,                  <span class="c"># zákaz eskalace přes setuid</span>
+  "icc": <span class="g">false</span>                               <span class="c"># žádná volná komunikace kontejnerů</span>
+}
+<span class="c"># nutná vzdálená správa? JEN mTLS na 2376 + firewall:</span>
+dockerd --tlsverify --tlscacert … -H tcp://0.0.0.0:<span class="g">2376</span>
+ufw <span class="g">deny 2375/tcp</span> ; ufw allow from &lt;mgmt-ip&gt; to any port 2376</pre>
       </div>
     </div>
     <div class="warnbox"><b>Pointa celé části B:</b> i dokonalý Kubernetes hardening je k ničemu, když worker node vystavuje Docker API. Obrana musí být na <b>obou</b> vrstvách — přesně jako jsme slíbili v závěru A.</div>
