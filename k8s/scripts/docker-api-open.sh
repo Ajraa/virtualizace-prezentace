@@ -19,6 +19,20 @@ DROPIN="$DROPIN_DIR/10-expose-tcp.conf"
 
 bad "NEBEZPEČNÉ DEMO: vystavuji Docker API na tcp://0.0.0.0:${PORT} (bez TLS/auth)."
 
+# POJISTKA: 'hosts' v daemon.json koliduje s -H flagem → docker by nenastartoval.
+# TCP řešíme výhradně drop-inem (flag), takže 'hosts' z daemon.json odstraníme.
+DAEMON_JSON="/etc/docker/daemon.json"
+if [[ -f "$DAEMON_JSON" ]] && grep -q '"hosts"' "$DAEMON_JSON"; then
+  warn "daemon.json obsahuje 'hosts' → koliduje s -H flagem. Odstraňuji (záloha .bak.*)."
+  cp "$DAEMON_JSON" "${DAEMON_JSON}.bak.$(date +%s)"
+  if command -v jq >/dev/null 2>&1; then
+    tmp="$(mktemp)"; jq 'del(.hosts)' "$DAEMON_JSON" > "$tmp" && mv "$tmp" "$DAEMON_JSON"
+  else
+    sed -i '/"hosts"/d' "$DAEMON_JSON"
+  fi
+  say "Klíč 'hosts' z daemon.json odstraněn."
+fi
+
 BASE_UNIT="$(systemctl show -p FragmentPath --value docker 2>/dev/null || true)"
 [[ -z "$BASE_UNIT" || ! -f "$BASE_UNIT" ]] && { bad "Nenašel jsem unit docker.service — je docker nainstalovaný?"; exit 1; }
 ORIG_EXEC="$(awk -F'ExecStart=' '/^ExecStart=/{print $2; exit}' "$BASE_UNIT")"
